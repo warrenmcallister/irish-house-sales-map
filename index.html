@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Irish house sales map</title>
+<meta name="claude:search" content="Interactive map of residential property sales in Ireland from the Residential Property Price Register, 2010 to December 2026. Pan and zoom from hexagons coloured by median price down to individual estates and villages, filter by year, county, price and type, search addresses or Eircodes, and list the sales in view. OpenStreetMap street background, claret price scale. Also a house price map or sold prices map.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1617);--ink:light-dark(#1a1817,#f3ece8);--soft:light-dark(#5d5653,#b3aaa5);--line:light-dark(#ddd3cf,#2c3a3b);--sea:light-dark(#0d7680,#05282d);--land:light-dark(#fffaf7,#142223);--ni:light-dark(#5d9ea3,#0c363b);--road:light-dark(#d9cdc7,#33484a);--claret:light-dark(#990f3d,#f8a79b);--on:light-dark(#fff,#2b0713);--head:light-dark(#0a5a62,#05282d);
+--c0:light-dark(#fbd3c6,#57202f);--c1:light-dark(#f6ab9b,#7d2a3c);--c2:light-dark(#ec7f74,#a63a49);--c3:light-dark(#d95258,#cf545a);--c4:light-dark(#b62a45,#ec7f74);--c5:light-dark(#861637,#f8b09f);--c6:light-dark(#4f0a26,#ffe0d4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Libre Franklin",Arial,sans-serif;overflow-x:clip;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 400px}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid var(--claret);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{grid-column:1/-1;background:var(--head);color:#fff;padding:12px 18px 14px;z-index:5}
+header :focus-visible{outline-color:#fff}
+h1{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.05;margin:0}
+.top{display:flex;gap:10px 24px;align-items:center;flex-wrap:wrap}.find{position:relative;flex:1 1 280px;max-width:560px}
+.find input,.f select{width:100%;height:44px;border:0;border-radius:6px;padding:0 12px;background:var(--bg);color:var(--ink);font-size:16px}
+#sug{position:absolute;inset:48px 0 auto;background:var(--bg);color:var(--ink);border-radius:6px;box-shadow:0 6px 24px #0005;overflow:hidden;z-index:2000}
+#sug button{display:block;width:100%;min-height:44px;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:8px 12px}#sug button:hover{background:var(--line)}
+summary{cursor:pointer;font-weight:600;padding:10px 0 0}.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px;align-items:end}
+.f label{font-size:14px}.f .chk{display:flex;gap:8px;align-items:center;min-height:44px;line-height:1.2}.chk input{width:22px;height:22px;flex:none;accent-color:#990f3d}
+#reset{height:44px;border:1px solid #fff9;border-radius:6px;background:none}
+</style></head><body>
+<header><div class="top"><h1>Irish house sales map</h1><div class="find"><input id="q" type="search" autocomplete="off" placeholder="Find a town, estate, address or Eircode" aria-label="Find a town, estate, address or Eircode"><div id="sug" hidden></div></div></div>
+<details id="fd"><summary>Filters</summary><div class="f">
+<label>From year<select id="from"></select></label><label>To year<select id="to"></select></label>
+<label>County<select id="county"><option value="">All counties</option></select></label>
+<label>Property<select id="type"><option value="">All types</option><option value="s">Second-hand</option><option value="n">New</option></select></label>
+<label>Lowest price<select id="min"></select></label><label>Highest price<select id="max"></select></label>
+<label class="chk"><input type="checkbox" id="full" checked>Full market price only</label><button id="reset" type="button">Reset</button></div></details></header>
+<style>
+main{position:relative;isolation:isolate}#map{position:absolute;inset:0;background:#e8e6e1;font:inherit}
+.leaflet-container a.leaflet-control-zoom-in,.leaflet-container a.leaflet-control-zoom-out{width:44px;height:44px;line-height:44px;background:var(--bg);color:var(--ink);border-color:var(--line)}
+.leaflet-control-attribution{background:var(--bg)!important;color:var(--soft)!important;font-size:13px!important}
+#jump{position:absolute;top:12px;right:12px;z-index:900;display:flex;gap:6px;flex-wrap:wrap;justify-content:end;left:70px}#jump button{height:44px;border:0;border-radius:6px;background:var(--bg);padding:0 12px;box-shadow:0 1px 4px #0004}
+#key{position:absolute;left:12px;bottom:34px;z-index:900;background:var(--bg);padding:10px 12px;border-radius:6px;font-size:13px;box-shadow:0 1px 4px #0004;max-width:220px}
+#key div{display:flex;align-items:center;gap:8px;line-height:1.5}#key i{width:18px;height:14px;border-radius:2px}#key em{display:none;font-style:normal}#key p{margin:6px 0 0;color:var(--soft);line-height:1.3}
+#tip{position:absolute;z-index:950;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:5px;font-size:14px;line-height:1.35;max-width:240px}
+.leaflet-tile-pane{filter:saturate(.55) brightness(1.04)}
+#load{position:absolute;z-index:960;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);padding:14px 20px;border-radius:6px;font-weight:600;box-shadow:0 2px 12px #0005}
+</style>
+<main><div id="map" aria-label="Map of property sales"></div><div id="jump"></div><div id="key"></div><div id="tip" hidden></div><div id="load" role="status">Loading the map</div></main>
+<style>
+aside{border-left:1px solid var(--line);overflow-y:auto;padding:16px 18px 24px}
+aside h2{font-size:18px;margin:0;line-height:1.25}#stat{display:flex;gap:4px 24px;flex-wrap:wrap;align-items:baseline;margin:8px 0}#stat b{font-weight:800;font-size:38px;line-height:1.05}#stat span{color:var(--soft)}
+#clr,.more{min-height:44px;border:1px solid var(--claret);color:var(--claret);background:none;border-radius:6px;padding:0 14px;font-weight:600}.more{width:100%;margin-top:14px}
+#tr{width:100%;height:130px;display:block;margin:4px 0 0}#tr text{font-size:13px;fill:var(--soft)}#trc{font-size:14px;color:var(--soft);margin:8px 0 0}
+.tabs{display:flex;gap:6px;margin:14px 0 6px;align-items:center;flex-wrap:wrap}.tabs button{height:44px;border:0;border-bottom:3px solid transparent;background:none;padding:0 8px;font-weight:600}.tabs button[aria-pressed=true]{border-color:var(--claret)}
+#sort{height:44px;margin-left:auto;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 8px}
+.s{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}.s b{font-size:18px}.s time{color:var(--soft);font-size:14px;text-align:end}.s p{margin:0;grid-column:1/-1}.s small{grid-column:1/-1;font-size:14px;color:var(--soft)}.s button,.s a{border:0;background:none;padding:6px 14px 6px 0;color:var(--claret);text-decoration:underline;font-size:14px}
+.c{display:grid;grid-template-columns:86px minmax(0,1fr) 118px;gap:8px;align-items:center;width:100%;border:0;background:none;min-height:36px;padding:0;text-align:start;font-size:14px}.c i{height:16px;border-radius:0 4px 4px 0;background:var(--c4);display:block}.c:hover{background:var(--line)}
+#un{font-size:14px;color:var(--soft)}#un button{border:0;background:none;color:var(--claret);text-decoration:underline;padding:6px 0}
+#about{border-top:1px solid var(--line);margin-top:18px;font-size:14px;color:var(--soft)}#about summary{color:var(--ink)}#about a{color:var(--claret)}
+@media(max-width:860px){html,body{height:auto}body{display:block}main{height:62vh;min-height:380px}aside{border:0;overflow:visible}#jump button:nth-child(n+4){display:none}#key p,#key span{display:none}#key{padding:6px 9px;bottom:30px;right:12px;max-width:none;display:flex;flex-wrap:wrap;gap:2px 0}#key b{width:100%}#key div{flex:1 1 13%;flex-direction:column;gap:0;align-items:stretch}#key em{display:block}#key i{width:auto;height:10px;border-radius:0}}
+</style>
+<aside><h2 id="where">Sales in view</h2><div id="stat"></div><button id="clr" type="button" hidden>Back to everything in view</button>
+<p id="trc"></p><svg id="tr" role="img" aria-label="Median price over time"></svg>
+<div class="tabs"><button id="tS" type="button" aria-pressed="true">Sales</button><button id="tC" type="button" aria-pressed="false">Counties</button><select id="sort" aria-label="Sort sales"><option value="d">Newest first</option><option value="h">Dearest first</option><option value="l">Cheapest first</option></select></div>
+<div id="list"></div><p id="un"></p>
+<details id="about"><summary>About this data</summary>
+<p>Source: <a href="https://www.propertypriceregister.ie/">Residential Property Price Register</a>, published by the Property Services Regulatory Authority. This copy has 827,016 sales dated 1 January 2010 to 18 December 2026, downloaded from the register on 29 December 2026. Sales can take weeks to be filed, so the latest months are incomplete.</p>
+<p><b>Positions are approximate.</b> The register gives addresses but no coordinates. Each address was matched to the best place name found in it: an estate or street (27% of sales), a village, suburb or townland (33%), a town centre (34%) or the middle of its Eircode area (3%). About 4% could not be placed. In a test on 20,000 sales, matching by address alone put about 2% well outside their true Eircode area.</p>
+<p>New homes are recorded without VAT, so their prices look lower than buyers paid. Sales marked “not full market price” are hidden unless you untick that filter. Some entries cover several homes sold for one sum. The register is not a price index: medians shift with the mix of homes sold.</p>
+<p>Place names © OpenStreetMap contributors (ODbL) and GeoNames (CC BY 4.0). Background map © OpenStreetMap contributors. County boundaries © Tailte Éireann (CC BY 4.0), simplified.</p></details></aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body></html>
