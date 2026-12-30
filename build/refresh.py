@@ -160,7 +160,7 @@ def fetch():
     if len(sys.argv)>1: return Path(sys.argv[1]).read_bytes()
     for n in range(4):
         try:
-            rq=urllib.request.Request(URL,headers={'User-Agent':'irish-house-sales-map refresh (monthly)'})
+            rq=urllib.request.Request(URL,headers={'User-Agent':'irish-house-sales-map refresh (weekly)'})
             b=urllib.request.urlopen(rq,timeout=180).read()
             if b[:2]!=b'PK': raise OSError('the register did not return a zip file')
             return b

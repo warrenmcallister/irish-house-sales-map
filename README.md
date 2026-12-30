@@ -1,6 +1,6 @@
 # Irish house sales map
 
-A map of residential property sales in Ireland since 2010, from the [Residential Property Price Register](https://www.propertypriceregister.ie/), over OpenStreetMap. It rebuilds itself on the 5th of each month.
+A map of residential property sales in Ireland since 2010, from the [Residential Property Price Register](https://www.propertypriceregister.ie/), over OpenStreetMap. It rebuilds itself every Thursday morning, after the register's usual Wednesday update.
 
 ## Set up
 
@@ -25,7 +25,7 @@ Then open http://localhost:8000. Needs Python 3.12 or later. If the download fai
 | `site/` | The page. `{{NAMES}}` in braces are filled in by the build |
 | `build/refresh.py` | Downloads the register, places each sale, writes `_site/` |
 | `build/places.json.xz` | Streets, townlands, estates and addresses used to place sales (OpenStreetMap, 28 December 2026) |
-| `.github/workflows/refresh.yml` | The monthly schedule. Change the `cron` line to change the day |
+| `.github/workflows/refresh.yml` | The weekly schedule. Change the `cron` line to change the day |
 | `last-refresh.json` | Date and size of the last refresh |
 
 The sales data is not stored in the repository. If a download fails, or the file looks wrong, the run stops and the live site stays as it was.
