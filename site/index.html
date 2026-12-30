@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Irish house sales map</title>
+<title>Irish House Sales Map</title>
 <meta name="claude:search" content="Interactive map of residential property sales in Ireland from the Residential Property Price Register, 2010 to {{MONTH}}. Pan and zoom from hexagons coloured by median price down to individual streets and houses, filter by year, county, price and type, search addresses or Eircodes, and list the sales in view. Teal sea, white land, claret price scale. Also a house price map or sold prices map.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -20,10 +20,10 @@ h1{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.05;margin:0}
 #sug{position:absolute;inset:48px 0 auto;background:var(--bg);color:var(--ink);border-radius:6px;box-shadow:0 6px 24px #0005;overflow:hidden;z-index:2000}
 #sug button{display:block;width:100%;min-height:44px;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:8px 12px}#sug button:hover{background:var(--line)}
 summary{cursor:pointer;font-weight:600;padding:10px 0 0}.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px;align-items:end}
-.f label{font-size:14px}.f .chk{display:flex;gap:8px;align-items:center;min-height:44px;line-height:1.2}.chk input{width:22px;height:22px;flex:none;accent-color:#990f3d}
+.f label{font-size:14px}.f select{margin-top:6px}.f .chk{display:flex;gap:8px;align-items:center;min-height:44px;line-height:1.2}.chk input{width:22px;height:22px;flex:none;accent-color:#990f3d}
 #reset{height:44px;border:1px solid #fff9;border-radius:6px;background:none}
 </style></head><body>
-<header><div class="top"><h1>Irish house sales map</h1><div class="find"><input id="q" type="search" autocomplete="off" placeholder="Find a town, estate, address or Eircode" aria-label="Find a town, estate, address or Eircode"><div id="sug" hidden></div></div></div>
+<header><div class="top"><h1>Irish House Sales Map</h1><div class="find"><input id="q" type="search" autocomplete="off" placeholder="Find a town, estate, address or Eircode" aria-label="Find a town, estate, address or Eircode"><div id="sug" hidden></div></div></div>
 <details id="fd"><summary>Filters</summary><div class="f">
 <label>From year<select id="from"></select></label><label>To year<select id="to"></select></label>
 <label>County<select id="county"><option value="">All counties</option></select></label>
