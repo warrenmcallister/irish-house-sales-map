@@ -19,12 +19,13 @@ h1{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.05;margin:0}
 .find input,.f select{width:100%;height:44px;border:0;border-radius:6px;padding:0 12px;background:var(--bg);color:var(--ink);font-size:16px}
 #sug{position:absolute;inset:48px 0 auto;background:var(--bg);color:var(--ink);border-radius:6px;box-shadow:0 6px 24px #0005;overflow:hidden;z-index:2000}
 #sug button{display:block;width:100%;min-height:44px;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:8px 12px}#sug button:hover{background:var(--line)}
+#areaB{height:44px;border:0;border-radius:6px;padding:0 14px;background:#fbd3c6;color:#4f0a26;font-weight:600}#areaB[hidden]{display:none}
 #reg{margin:0 0 0 auto;font-size:14px;line-height:1.35;text-align:end}
 summary{cursor:pointer;font-weight:600;padding:10px 0 0}.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px;align-items:end}
 .f label{font-size:14px}.f select{margin-top:6px}.f .chk{display:flex;gap:8px;align-items:center;min-height:44px;line-height:1.2}.chks{grid-column:span 3;display:flex;justify-content:space-evenly}.chk[hidden]{display:none!important}.chk input{width:22px;height:22px;flex:none;accent-color:#990f3d}
 #reset{height:44px;border:1px solid #fff9;border-radius:6px;background:none}
 </style></head><body>
-<header><div class="top"><h1>Irish House Sales Map</h1><div class="find"><input id="q" type="search" autocomplete="off" placeholder="Find a town, estate, address or Eircode" aria-label="Find a town, estate, address or Eircode"><div id="sug" hidden></div></div><p id="reg">Price register updated <br><b>{{REG}}</b></p></div>
+<header><div class="top"><h1>Irish House Sales Map</h1><div class="find"><input id="q" type="search" autocomplete="off" placeholder="Find a town, estate, address or Eircode" aria-label="Find a town, estate, address or Eircode"><div id="sug" hidden></div></div><button id="areaB" type="button" hidden></button><p id="reg">Price register updated <br><b>{{REG}}</b></p></div>
 <details id="fd"><summary>Filters</summary><div class="f">
 <label>From year<select id="from"></select></label><label>To year<select id="to"></select></label>
 <label>County<select id="county"><option value="">All counties</option></select></label>

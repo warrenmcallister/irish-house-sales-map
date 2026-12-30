@@ -28,7 +28,7 @@ const HOME=[[51.4,-10.6],[55.4,-5.9]];fitHome();
 function fitHome(){map.fitBounds(HOME,{paddingTopLeft:[0,58],paddingBottomRight:[0,innerWidth>860?22:78]})}
 const VIEWS={Ireland:HOME,Dublin:[[53.2,-6.46],[53.46,-6.04]],Cork:[[51.82,-8.62],[51.96,-8.3]],Galway:[[53.23,-9.18],[53.33,-8.9]],Limerick:[[52.6,-8.74],[52.71,-8.52]],Waterford:[[52.2,-7.22],[52.29,-7.02]]};
 $('jump').innerHTML=Object.keys(VIEWS).map(v=>`<button type="button">${v}</button>`).join('');
-$('jump').onclick=e=>{const v=VIEWS[e.target.textContent];if(v&&e.target.tagName==='BUTTON'){setSel(null);v===HOME?fitHome():map.fitBounds(v)}};
+$('jump').onclick=e=>{const v=VIEWS[e.target.textContent];if(v&&e.target.tagName==='BUTTON'){if(area){setArea(null);sel=null;apply()}else setSel(null);v===HOME?fitHome():map.fitBounds(v)}};
 const ux=lo=>256*(lo/360+.5),uy=la=>{const s=Math.sin(la*Math.PI/180);return 256*(.5-Math.log((1+s)/(1-s))/(4*Math.PI))};
 const toU=r=>{const o=new Float64Array(r.length*2);r.forEach((p,i)=>{o[2*i]=ux(p[0]);o[2*i+1]=uy(p[1])});return o};
 const probe=document.createElement('i');probe.hidden=true;document.body.append(probe);
@@ -143,9 +143,10 @@ async function apply(){
   $('load').hidden=true;real=!!(s.real&&IX);for(let yr=a;yr<=b;yr++)years[yr].pr=real?adjusted(years[yr]):years[yr].raw;
   const ci=s.county===''?-1:+s.county,lo=+s.min||0,hi=+s.max||1e15,words=flat(s.q).split(/[\s,]+/).filter(Boolean),eir=flat(s.q).replace(/\s/g,'');
   matched=[];byPlace=Array.from({length:P.n},()=>[]);
-  for(let yr=a;yr<=b;yr++){const y=years[yr];if(words.length&&!y.s)y.s=y.a.map(flat);
+  for(let yr=a;yr<=b;yr++){const y=years[yr];if((words.length||area)&&!y.s)y.s=y.a.map(flat);
     for(let i=0;i<y.n;i++){const f=y.fl[i];if(ci>=0&&y.co[i]!==ci||s.full&&f&2||s.again&&y.hm[i]<0||s.type==='n'&&!(f&1)||s.type==='s'&&f&1)continue;const p=y.pr[i];if(p<lo||p>hi)continue;
       if(words.length&&!(eir.length>2&&y.e[i]&&y.e[i].toLowerCase().startsWith(eir))&&!words.every(w=>y.s[i].includes(w)))continue;
+      if(area&&!inArea(y.pl[i],y.s[i]))continue;
       const h={y,i};matched.push(h);if(y.pl[i]>=0)byPlace[y.pl[i]].push(h)}}
   if(sel&&sel.ps&&![...sel.ps].some(p=>byPlace[p].length))sel=null;
   draw();panel();save();
@@ -157,7 +158,7 @@ function panel(){
   if(sel&&sel.un)current=matched.filter(h=>h.y.pl[h.i]<0);
   else if(sel)current=[...sel.ps].flatMap(p=>byPlace[p]);
   else{const B=map.getBounds(),x0=ux(B.getWest()),x1=ux(B.getEast()),y0=uy(B.getNorth()),y1=uy(B.getSouth());current=[];byPlace.forEach((l,p)=>{if(l.length&&P.x[p]>=x0&&P.x[p]<=x1&&P.y[p]>=y0&&P.y[p]<=y1)for(const h of l)current.push(h)})}
-  $('where').textContent=sel?sel.name:'Sales in view';$('clr').hidden=!sel;
+  $('where').textContent=sel?sel.name:area?`${area.l.n}, sales in view`:'Sales in view';$('clr').hidden=!sel;
   const pr=Float64Array.from(current,h=>h.y.pr[h.i]),med=median(pr);
   $('stat').innerHTML=current.length?`<div><b>${eur(med)}</b><br><span>median ${real?`in ${ixName()} prices`:'price'}</span></div><div><b>${current.length.toLocaleString('en-IE')}</b><br><span>sale${current.length>1?'s':''}</span></div>`:'<span>No sales match here. Move the map or loosen the filters.</span>';
   const un=matched.length-byPlace.reduce((n,l)=>n+l.length,0);$('un').innerHTML=un&&!sel?`${un.toLocaleString('en-IE')} matching sales could not be placed on the map. <button type="button" id="ub">List them</button>`:'';
@@ -190,27 +191,41 @@ function list(){
 }
 $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='mo'){shown+=60;list()}
   else if(b.dataset.j){const h=current[b.dataset.j],p=h.y.pl[h.i];map.setView([P.la[p],P.lo[p]],Math.max(map.getZoom(),P.lev[p]<2?16.5:15));setSel({ps:new Set([p]),name:pname(p)});if(innerWidth<=860)$('map').scrollIntoView({block:'center'})}
-  else if(b.dataset.c){$('county').value=b.dataset.c;toCounty();apply()}};
+  else if(b.dataset.c){$('county').value=b.dataset.c;setArea(null);toCounty();apply()}};
 $('un').onclick=e=>{if(e.target.id==='ub'){tab='S';setSel({un:1,name:'Sales not placed on the map'})}};
 $('clr').onclick=()=>setSel(null);$('tS').onclick=()=>{tab='S';list()};$('tC').onclick=()=>{tab='C';list()};$('sort').onchange=()=>{shown=40;panel();save()};
 function toCounty(){sel=null;const v=$('county').value;v===''?fitHome():map.fitBounds(geo.box[geo.countyNames[v]])}
 for(const i of['from','to','type','min','max','full','real','again'])$(i).onchange=()=>{shown=40;apply()};
-$('county').onchange=()=>{toCounty();apply()};
-$('reset').onclick=()=>{write(DEF);sel=null;fitHome();apply()};
+$('county').onchange=()=>{setArea(null);toCounty();apply()};
+$('reset').onclick=()=>{write(DEF);setArea(null);sel=null;fitHome();apply()};
 // ---------- search
 const inside=(r,x,y)=>{let c=false;for(let i=0,j=r.length-2;i<r.length;j=i,i+=2)if((r[i+1]>y)!==(r[j+1]>y)&&x<(r[j]-r[i])*(y-r[i+1])/(r[j+1]-r[i+1])+r[i])c=!c;return c};
 const countyAt=l=>(geo.cr.find(c=>c.r.some(r=>inside(r,l.x,l.y)))||{name:''}).name;
-let t2;$('q').oninput=()=>{suggest();clearTimeout(t2);t2=setTimeout(()=>{shown=40;sel=null;apply()},350)};
+let t2;$('q').oninput=()=>{suggest();clearTimeout(t2);t2=setTimeout(()=>{shown=40;sel=null;setArea(null);apply()},350)};
+// Showing one area. A sale belongs to it if its address names the area and it is placed nearby, or if the
+// area is the nearest named place and the address names no other. "Cork" and other towns that share a county's
+// name go by position alone, because every address in the county can end with that word.
+let area=null;const REACH=[12,12,6,4,2.5]; // km, by kind: city, town, village or suburb, neighbourhood, estate
+const wordRe=a=>new RegExp('(^|[^a-z0-9])('+a.map(n=>n.replace(/[^a-z0-9]+/g,'[^a-z0-9]+')).join('|')+')($|[^a-z0-9])');
+function setArea(l){
+  area=null;const b=$('areaB');b.hidden=!l;if(!l)return;
+  const kx=111.2*Math.cos(l.la*Math.PI/180),km=(la,lo)=>Math.hypot((la-l.la)*111.2,(lo-l.lo)*kx),R=REACH[l.c],asCounty=geo.countyNames.some(c=>flat(c)===l.f);
+  const top=asCounty?1:2,near=l.c>2?[]:geo.labels.filter(o=>o.c<=top&&o.f!==l.f&&km(o.la,o.lo)<2*R),at=new Uint8Array(P.n);
+  for(let p=0;p<P.n;p++){const d=km(P.la[p],P.lo[p]);if(d>R)continue;at[p]=l.c<3&&!near.some(o=>Math.hypot((o.la-P.la[p])*111.2,(o.lo-P.lo[p])*kx)<d)?2:1}
+  area={l,at,asCounty,me:wordRe([l.f]),others:near.length?wordRe(near.map(o=>o.f)):null};
+  b.textContent=`Only ${l.n} ✕`;b.setAttribute('aria-label',`Showing only ${l.n}. Show all areas again`)}
+const inArea=(p,s)=>{if(p<0)return false;const a=area.at[p];if(!a)return false;if(area.asCounty)return a===2;return area.me.test(s)||a===2&&!(area.others&&area.others.test(s))};
 let sg=[];function suggest(){const v=flat($('q').value.trim());if(v.length<2||!geo){$('sug').hidden=true;return}
   sg=geo.labels.filter(l=>l.f.startsWith(v)).slice(0,5);if(sg.length<5)sg=sg.concat(geo.labels.filter(l=>!l.f.startsWith(v)&&l.f.includes(' '+v)).slice(0,5-sg.length));
-  $('sug').innerHTML=sg.map((l,i)=>`<button type="button" data-i="${i}">Go to <b>${esc(l.n)}</b>, ${esc(countyAt(l))}</button>`).join('')+'<button type="button" data-i="a">Show every address matching this</button>';$('sug').hidden=false}
-$('sug').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('sug').hidden=true;clearTimeout(t2);if(b.dataset.i==='a'){apply().then(fitHits);return}
-  const l=sg[b.dataset.i];$('q').value='';sel=null;map.setView([l.la,l.lo],[12,14,14.5,15,16][l.c]);apply()};
-function fitHits(){const b=L.latLngBounds([]);byPlace.forEach((l,p)=>{if(l.length)b.extend([P.la[p],P.lo[p]])});if(b.isValid())map.fitBounds(b.pad(.1),{maxZoom:16})}
-$('q').onkeydown=e=>{if(e.key==='Enter'){$('sug').hidden=true;clearTimeout(t2);apply().then(fitHits)}if(e.key==='Escape')$('sug').hidden=true};
+  $('sug').innerHTML=sg.map((l,i)=>`<button type="button" data-i="${i}">Show only <b>${esc(l.n)}</b>, ${esc(countyAt(l))}</button>`).join('')+'<button type="button" data-i="a">Show every address matching this</button>';$('sug').hidden=false}
+$('sug').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('sug').hidden=true;clearTimeout(t2);if(b.dataset.i==='a'){setArea(null);apply().then(fitHits);return}
+  const l=sg[b.dataset.i];$('q').value='';sel=null;shown=40;setArea(l);apply().then(()=>byPlace.some(x=>x.length)?fitHits():map.setView([l.la,l.lo],[12,14,14.5,15,16][l.c]))};
+$('areaB').onclick=()=>{setArea(null);sel=null;shown=40;apply()};
+function fitHits(){const b=L.latLngBounds([]);byPlace.forEach((l,p)=>{if(l.length)b.extend([P.la[p],P.lo[p]])});if(b.isValid())map.fitBounds(b.pad(.03),{maxZoom:16,paddingTopLeft:[$('map').clientWidth>600?240:20,64],paddingBottomRight:[20,innerWidth>860?30:80]})}
+$('q').onkeydown=e=>{if(e.key==='Enter'){$('sug').hidden=true;clearTimeout(t2);if($('q').value.trim())setArea(null);apply().then(fitHits)}if(e.key==='Escape')$('sug').hidden=true};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.find'))$('sug').hidden=true});
 // ---------- state, theme, start
-const state=()=>({f:read(),c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()});let ready=false;
+const state=()=>({f:read(),c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom(),a:area&&[area.l.n,area.l.la,area.l.lo]});let ready=false;
 function save(){if(ready)try{localStorage.setItem('ppr-map',JSON.stringify(state()))}catch(e){}}
 const re=()=>{getCols();draw()};new MutationObserver(re).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:dark)').addEventListener('change',re);
 async function start(d){
@@ -224,7 +239,7 @@ async function start(d){
   }catch(e){$('load').textContent='Could not load the map. Reload the page to try again.';return}
   if(HASINDEX)try{IX=await(await fetch('data/price-index.json')).json()}catch(e){$('realL').hidden=true}
   let s=d&&d.f?d:null;if(!s)try{s=JSON.parse(localStorage.getItem('ppr-map'))}catch(e){}
-  if(s&&s.f){write(s.f);if(s.c)map.setView(s.c,s.z,{animate:false})}
+  if(s&&s.f){write(s.f);if(s.c)map.setView(s.c,s.z,{animate:false});if(s.a)setArea(geo.labels.find(l=>l.n===s.a[0]&&l.la===s.a[1]&&l.lo===s.a[2])||null)}
   getCols();await apply();ready=true;fetch('data/homes.csv').then(r=>r.ok?r.text():Promise.reject()).then(t=>{homes=t.trimEnd().split('\n').slice(1);list()}).catch(()=>{});document.fonts?.ready.then(draw);
 }
 const hot=window.claude?.hot;hot?.snapshot?.(state);hot?.ready?hot.ready(start):start(hot?.data);
