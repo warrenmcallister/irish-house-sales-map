@@ -1,10 +1,11 @@
 {
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const eur=n=>'€'+Math.round(n).toLocaleString('en-IE'),shortP=n=>n>=1e6?'€'+(n/1e6).toFixed(n<1e7?2:1).replace(/\.?0+$/,'')+'m':'€'+Math.round(n/1e3)+'k';
-const FIRST=2010,LAST=2026,CUT=[150e3,250e3,350e3,450e3,600e3,900e3];
+const OSM=true,HZ=14,SZ=12; // OSM: live OpenStreetMap tiles (self-hosted copy only). HZ: hexagons below this zoom. SZ: own street files from this zoom
+const FIRST=2010,LAST={{LAST}},CUT=[150e3,250e3,350e3,450e3,600e3,900e3];
 const band=p=>{let i=0;while(i<6&&p>=CUT[i])i++;return i};
-const LEVEL=['','Placed by estate or street','Placed by village, suburb or townland','Placed at town centre','Placed at centre of Eircode area'];
-const DEF={from:2026,to:LAST,county:'',type:'',min:'',max:'',full:true,q:'',sort:'d'};
+const LEVEL=['Placed at the address','Placed by estate or street','Placed by village, suburb or townland','Placed at town centre','Placed at centre of Eircode area'];
+const DEF={from:{{FROM}},to:LAST,county:'',type:'',min:'',max:'',full:true,q:'',sort:'d'};
 let geo,P,sel=null,tab='S',shown=40,hits=[],byPlace=[],marks=[],cols={},matched=[],current=[];
 const years={}; // year -> {pl,co,day,pr,fl,e,a}
 
@@ -19,9 +20,9 @@ write(DEF);$('fd').open=innerWidth>860;
 $('key').innerHTML='<b>Median price</b>'+['Under €150k','€150k to €250k','€250k to €350k','€350k to €450k','€450k to €600k','€600k to €900k','€900k and over'].map((t,i)=>`<div><i style="background:var(--c${i})"></i><span>${t}</span><em>${['€0','150k','250k','350k','450k','600k','900k+'][i]}</em></div>`).join('')+'<p id="kn"></p>';
 
 // ---------- map
-const map=L.map('map',{zoomSnap:.5,zoomDelta:1,minZoom:6,maxZoom:19,maxBounds:[[50,-14],[57,-2]],attributionControl:false,zoomAnimation:!matchMedia('(prefers-reduced-motion:reduce)').matches});
-L.control.attribution({prefix:false}).addAttribution('Tailte Éireann').addTo(map);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);
+const map=L.map('map',{zoomSnap:OSM?.5:.25,zoomDelta:1,minZoom:5.5,maxZoom:18,maxBounds:[[50,-14],[57,-2]],attributionControl:false,zoomAnimation:!matchMedia('(prefers-reduced-motion:reduce)').matches});
+L.control.attribution({prefix:false}).addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, Tailte Éireann').addTo(map);
+if(OSM)L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
 const HOME=[[51.4,-10.6],[55.4,-5.9]];fitHome();
 function fitHome(){map.fitBounds(HOME,{paddingTopLeft:[0,58],paddingBottomRight:[0,innerWidth>860?22:78]})}
 const VIEWS={Ireland:HOME,Dublin:[[53.2,-6.46],[53.46,-6.04]],Cork:[[51.82,-8.62],[51.96,-8.3]],Galway:[[53.23,-9.18],[53.33,-8.9]],Limerick:[[52.6,-8.74],[52.71,-8.52]],Waterford:[[52.2,-7.22],[52.29,-7.02]]};
@@ -30,9 +31,17 @@ $('jump').onclick=e=>{const v=VIEWS[e.target.textContent];if(v&&e.target.tagName
 const ux=lo=>256*(lo/360+.5),uy=la=>{const s=Math.sin(la*Math.PI/180);return 256*(.5-Math.log((1+s)/(1-s))/(4*Math.PI))};
 const toU=r=>{const o=new Float64Array(r.length*2);r.forEach((p,i)=>{o[2*i]=ux(p[0]);o[2*i+1]=uy(p[1])});return o};
 const probe=document.createElement('i');probe.hidden=true;document.body.append(probe);
-const getCols=()=>{for(const k of['bg','ink','soft','land','ni','road','sea','line','c0','c1','c2','c3','c4','c5','c6']){probe.style.color=`var(--${k})`;cols[k]=getComputedStyle(probe).color}};
+const getCols=()=>{for(const k of['bg','ink','soft','land','ni','road','road2','park','sea','line','c0','c1','c2','c3','c4','c5','c6']){probe.style.color=`var(--${k})`;cols[k]=getComputedStyle(probe).color}};
 const cv=L.DomUtil.create('canvas','leaflet-zoom-animated');map.getPanes().overlayPane.append(cv);
 let drawn=null;
+// ---------- street files, one per map cell, fetched as they come into view
+const cells=new Map();
+function cell(id){let c=cells.get(id);if(c)return c.d;c={d:null};cells.set(id,c);
+  fetch(`data/streets/${id}.json`).then(r=>{if(!r.ok)throw 0;return r.json()}).then(rows=>{
+    const un=e=>{const o=new Float64Array(e.length);let x=0,y=0,x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(let i=0;i<e.length;i+=2){x+=e[i];y+=e[i+1];const a=o[i]=ux(x/1e5),b=o[i+1]=uy(y/1e5);if(a<x0)x0=a;if(a>x1)x1=a;if(b<y0)y0=b;if(b>y1)y1=b}o.b=[x0,y0,x1,y1];return o};
+    c.d={g:rows[0].slice(1).map(un),w:rows[1].slice(1).map(un),r:rows.slice(2).map(r=>({k:r[0],n:r[1],l:r.slice(2).map(un)}))};clearTimeout(cell.t);cell.t=setTimeout(draw,60)}).catch(()=>cells.delete(id));return null}
+function along(l,k,o,at){let s=0;for(let i=2;i<l.length;i+=2){const ax=l[i-2]*k-o.x,ay=l[i-1]*k-o.y,bx=l[i]*k-o.x,by=l[i+1]*k-o.y,d=Math.hypot(bx-ax,by-ay);if(s+d>=at){const f=d?(at-s)/d:0;return[ax+(bx-ax)*f,ay+(by-ay)*f]}s+=d}return[l.at(-2)*k-o.x,l.at(-1)*k-o.y]}
+const lenOf=l=>{if(!l.len){l.len=0;for(let i=2;i<l.length;i+=2)l.len+=Math.hypot(l[i]-l[i-2],l[i+1]-l[i-1])}return l.len};
 const median=a=>{a.sort();const n=a.length;return n?n&1?a[n>>1]:(a[n/2-1]+a[n/2])/2:0};
 function priceArr(places){let n=0;for(const p of places)n+=byPlace[p].length;const o=new Float64Array(n);let i=0;for(const p of places)for(const h of byPlace[p])o[i++]=h.y.pr[h.i];return o}
 function draw(){
@@ -44,40 +53,63 @@ function draw(){
   const c=cv.getContext('2d');c.scale(dpr,dpr);
   const path=r=>{for(let i=0;i<r.length;i+=2){const x=r[i]*k-o.x,y=r[i+1]*k-o.y;i?c.lineTo(x,y):c.moveTo(x,y)}};
   c.lineJoin='round';
+  let streets=[];
+  if(!OSM){
+  c.beginPath();geo.ni.forEach(path);c.fillStyle=cols.ni;c.fill();
+  c.beginPath();geo.land.forEach(r=>{path(r);c.closePath()});c.fillStyle=cols.land;c.fill();c.strokeStyle=cols.land;c.lineWidth=1.5;c.stroke();
+  if(z<SZ){c.beginPath();geo.lakes.forEach(path);c.fillStyle=cols.sea;c.fill();
+    for(const[q,w]of[[1,.8],[0,1.6]])if(q===0||z>8){c.beginPath();geo.roads.forEach(r=>{if(r[0]===q)path(r[1])});c.strokeStyle=q?cols.road:cols.road2;c.lineWidth=z>9?w*1.4:w;c.stroke()}}
+  else{const ln=x=>(x/k/256-.5)*360,lt=y=>Math.atan(Math.sinh(Math.PI*(1-2*y/k/256)))*180/Math.PI;
+    const X0=o.x/k,Y0=o.y/k,X1=(o.x+W)/k,Y1=(o.y+H)/k,vis=l=>l.b[2]>=X0&&l.b[0]<=X1&&l.b[3]>=Y0&&l.b[1]<=Y1,ds=[];
+    for(let i=Math.floor((ln(o.x)+11)/.6);i<=Math.floor((ln(o.x+W)+11)/.6);i++)for(let j=Math.floor((lt(o.y+H)-51)/.36);j<=Math.floor((lt(o.y)-51)/.36);j++)if(geo.cells.has(i+'-'+j)){const d=cell(i+'-'+j);if(d)ds.push(d)}
+    for(const[f,col]of[['g',cols.park],['w',cols.sea]]){c.fillStyle=col;for(const d of ds)for(const l of d[f])if(vis(l)){c.beginPath();path(l);c.fill()}}
+    c.lineCap='round';const wd=2**((z-14)*.75);
+    for(const q of[3,2,1,0]){c.beginPath();for(const d of ds)for(const r of d.r)if(r.k===q)for(const l of r.l)if(vis(l)){path(l);if(r.n&&z>=15)streets.push([r.n,l])}
+      c.strokeStyle=q<2?cols.road2:cols.road;c.lineWidth=Math.max([4.5,3.6,2.8,1.9][q]*wd,.7);c.stroke()}
+    c.lineCap='butt'}
+  }
   // marks
   marks=[];const lx=o.x,ly=o.y;
-  if(z<11){
+  if(z<HZ){
     const R=z<7.5?7:z<9?10:13,w=Math.sqrt(3)*R,h=1.5*R,bins=new Map();
     for(let p=0;p<byPlace.length;p++){if(!byPlace[p].length)continue;const X=P.x[p]*k,Y=P.y[p]*k;if(X<lx-R||Y<ly-R||X>lx+W+R||Y>ly+H+R)continue;
       let best,bd=1e9;const r0=Math.round(Y/h);for(let r=r0-1;r<=r0+1;r++){const off=r&1?w/2:0,q=Math.round((X-off)/w),cx=q*w+off,cy=r*h,d=(cx-X)**2+(cy-Y)**2;if(d<bd){bd=d;best=[q+':'+r,cx,cy]}}
       let b=bins.get(best[0]);if(!b)bins.set(best[0],b={x:best[1],y:best[2],r:R,ps:[],hex:1});b.ps.push(p)}
     marks=[...bins.values()];
-  }else for(let p=0;p<byPlace.length;p++){const n=byPlace[p].length;if(!n)continue;const X=P.x[p]*k,Y=P.y[p]*k;if(X<lx-40||Y<ly-40||X>lx+W+40||Y>ly+H+40)continue;marks.push({x:X,y:Y,r:Math.min(z<13?20:28,(z<13?4:6)+Math.sqrt(n)*(z<13?.8:1.3)),ps:[p]})}
+  }else for(let p=0;p<byPlace.length;p++){const n=byPlace[p].length;if(!n)continue;const X=P.x[p]*k,Y=P.y[p]*k;if(X<lx-40||Y<ly-40||X>lx+W+40||Y>ly+H+40)continue;marks.push({x:X,y:Y,r:Math.min(26,(P.lev[p]?6:4.5)+Math.sqrt(n)*1.2),ps:[p]})}
   for(const m of marks){const a=priceArr(m.ps);m.n=a.length;m.med=median(a)}
-  if(z>=11)marks.sort((a,b)=>b.r-a.r);
+  if(z>=HZ)marks.sort((a,b)=>b.r-a.r);
   for(const m of marks){
     const x=m.x-o.x,y=m.y-o.y,on=sel&&sel.ps&&m.ps.some(p=>sel.ps.has(p));c.beginPath();
     if(m.hex){const r=m.r*(m.n<5?.55:m.n<20?.78:.97);for(let i=0;i<6;i++){const a=Math.PI/3*i+Math.PI/6;c.lineTo(x+r*Math.cos(a),y+r*Math.sin(a))}c.closePath()}else c.arc(x,y,m.r,0,7);
-    const rough=!m.hex&&P.lev[m.ps[0]]>2;c.globalAlpha=m.hex?.72:rough?.65:.9;c.fillStyle=cols['c'+band(m.med)];c.fill();c.globalAlpha=1;
+    const rough=!m.hex&&P.lev[m.ps[0]]>2;c.globalAlpha=rough?.7:m.hex&&(OSM||z>=11)?.72:1;c.fillStyle=cols['c'+band(m.med)];c.fill();c.globalAlpha=1;
     if(!m.hex||on){c.setLineDash(rough&&!on?[4,3]:[]);c.lineWidth=on?3:1.5;c.strokeStyle=on||rough?cols.ink:cols.bg;c.stroke();c.setLineDash([])}
     if(!m.hex&&m.r>=17){c.font='600 13px "Libre Franklin",Arial';c.textAlign='center';c.textBaseline='middle';const dark=document.documentElement.dataset.theme?document.documentElement.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;const b=band(m.med);c.fillStyle=dark?(b>3?'#1a1817':'#fff'):(b>2?'#fff':'#1a1817');c.fillText(shortP(Math.round(m.med/1e3)*1e3),x,y)}
   }
   if(z<11){c.beginPath();geo.land.forEach(path);c.strokeStyle=cols.ink;c.globalAlpha=.28;c.lineWidth=.8;c.stroke();c.globalAlpha=1}
   // labels
-  const zmin=[5,8.5,11,12.5,14],boxes=z>=11?marks.filter(m=>m.r>=17).map(m=>[m.x-o.x-m.r,m.y-o.y-m.r,m.x-o.x+m.r,m.y-o.y+m.r]):[];
+  const zmin=[5,8.5,11,12.5,15],boxes=z>=HZ?marks.filter(m=>m.r>=17).map(m=>[m.x-o.x-m.r,m.y-o.y-m.r,m.x-o.x+m.r,m.y-o.y+m.r]):[];
   c.textBaseline='alphabetic';c.textAlign='center';c.lineWidth=3.5;c.strokeStyle=cols.land;
-  for(const l of[]){const x=l.x*k-o.x;let y=l.y*k-o.y;if(x<0||y<0||x>W||y>H)continue;
+  if(!OSM)for(const l of geo.labels){if(z<zmin[l.c])break;const x=l.x*k-o.x;let y=l.y*k-o.y;if(x<0||y<0||x>W||y>H)continue;
     const fs=l.c===0?15:l.c===4?13:14;c.font=(l.c<2?'800 ':'600 ')+fs+'px "Libre Franklin",Arial';const tw=c.measureText(l.n).width/2;
     const free=b=>!boxes.some(q=>b[0]<q[2]&&b[2]>q[0]&&b[1]<q[3]&&b[3]>q[1]);let b;
-    const dys=z>=11?[-10,24,-32,40]:[-6];const dy=dys.find(d=>free(b=[x-tw-3,y+d-fs,x+tw+3,y+d+4]));if(dy===undefined)continue;
+    const dys=z>=HZ?[-10,24,-32,40]:[-6];const dy=dys.find(d=>free(b=[x-tw-3,y+d-fs,x+tw+3,y+d+4]));if(dy===undefined)continue;
     boxes.push(b);c.strokeText(l.n,x,y+dy);c.fillStyle=l.c>2?cols.soft:cols.ink;c.fillText(l.n,x,y+dy)}
-  $('kn').textContent=z<11?'Smaller hexagons hold fewer than 20 sales. Zoom in for estates and villages.':'Circle size shows number of sales. Dashed circles are town or Eircode centres, not exact spots.';
+  if(streets.length){const done=new Map();c.font='600 13px "Libre Franklin",Arial';c.lineWidth=3;c.fillStyle=cols.soft;c.textBaseline='middle';
+    streets.sort((a,b)=>lenOf(b[1])-lenOf(a[1]));
+    for(const[n,l]of streets){const len=lenOf(l)*k;if(len<40)break;const tw=c.measureText(n).width+8;if(len<tw)continue;const m=along(l,k,o,len/2);if(m[0]<0||m[1]<0||m[0]>W||m[1]>H)continue;
+      if((done.get(n)||[]).some(q=>Math.hypot(q[0]-m[0],q[1]-m[1])<320))continue;
+      let a=along(l,k,o,len/2-tw/2),b=along(l,k,o,len/2+tw/2);if(Math.hypot(b[0]-a[0],b[1]-a[1])<tw*.93)continue;if(b[0]<a[0])[a,b]=[b,a];
+      const bx=[Math.min(a[0],b[0])-4,Math.min(a[1],b[1])-7,Math.max(a[0],b[0])+4,Math.max(a[1],b[1])+7];if(boxes.some(q=>bx[0]<q[2]&&bx[2]>q[0]&&bx[1]<q[3]&&bx[3]>q[1]))continue;
+      boxes.push(bx);(done.get(n)||done.set(n,[]).get(n)).push(m);c.save();c.translate((a[0]+b[0])/2,(a[1]+b[1])/2);c.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));c.strokeText(n,0,0);c.fillText(n,0,0);c.restore()}}
+  $('kn').textContent=z<HZ?'Smaller hexagons hold fewer than 20 sales. Zoom in for streets and houses.':'Circle size shows number of sales. Small circles are single addresses or streets. Dashed ones are town or Eircode centres.';
 }
 map.on('zoomanim',e=>{if(!drawn)return;const s=map.getZoomScale(e.zoom,drawn.z);L.DomUtil.setTransform(cv,map._latLngToNewLayerPoint(drawn.nw,e.zoom,e.center),s)});
 let t1;map.on('moveend resize',()=>{draw();clearTimeout(t1);t1=setTimeout(()=>{if(!sel)panel();save()},120)});
 new ResizeObserver(()=>map.invalidateSize()).observe($('map'));
 const at=e=>{const g=e.containerPoint,q=map.containerPointToLayerPoint(g).add(map.getPixelOrigin());let b=null,bd=1e9;for(const m of marks){const d=Math.hypot(m.x-q.x,m.y-q.y);if(d<Math.max(m.r+3,12)&&d/m.r<bd){bd=d/m.r;b=m}}return b};
-const nameOf=m=>{let b=m.ps[0];for(const p of m.ps)if(byPlace[p].length>byPlace[b].length)b=p;return P.name[b]+(m.ps.length>1?' area':'')};
+const pname=p=>P.name[p]||(byPlace[p][0]?byPlace[p][0].y.a[byPlace[p][0].i]:'Address');
+const nameOf=m=>{let b=m.ps[0];for(const p of m.ps)if((P.lev[p]>0)-(P.lev[b]>0)||byPlace[p].length-byPlace[b].length){if(P.lev[p]>0&&!(P.lev[b]>0)||(P.lev[p]>0)===(P.lev[b]>0)&&byPlace[p].length>byPlace[b].length)b=p}return pname(b)+(m.ps.length>1?' area':'')};
 map.on('mousemove',e=>{const m=at(e),t=$('tip');cv.style.cursor=m?'pointer':'';t.hidden=!m;if(m){t.innerHTML=`<b>${esc(nameOf(m))}</b><br>Median ${eur(m.med)}<br>${m.n.toLocaleString('en-IE')} sale${m.n>1?'s':''}`;const w=$('map').clientWidth;t.style.left=Math.min(e.containerPoint.x+14,w-t.offsetWidth-6)+'px';t.style.top=Math.max(6,e.containerPoint.y-t.offsetHeight-10)+'px'}});
 map.on('mouseout',()=>$('tip').hidden=true);
 map.on('click',e=>{const m=at(e);setSel(m?{ps:new Set(m.ps),name:nameOf(m)}:null)});
@@ -141,7 +173,7 @@ function list(){
     return`<div class="s"><b>${eur(y.pr[i])}</b><time>${dateOf(h).toLocaleDateString('en-IE',{day:'numeric',month:'short',year:'numeric'})}</time><p>${esc(y.a[i])}${y.e[i]?', '+esc(y.e[i].slice(0,3)+' '+y.e[i].slice(3)):''}</p><small>${notes}</small><div>${p>=0?`<button type="button" data-j="${j}">Show on map</button>`:''}<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Look up address</a></div></div>`}).join('')+(current.length>shown?'<button type="button" class="more" id="mo">Show more</button>':'');
 }
 $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='mo'){shown+=60;list()}
-  else if(b.dataset.j){const h=current[b.dataset.j],p=h.y.pl[h.i];map.setView([P.la[p],P.lo[p]],Math.max(map.getZoom(),14));setSel({ps:new Set([p]),name:P.name[p]});if(innerWidth<=860)$('map').scrollIntoView({block:'center'})}
+  else if(b.dataset.j){const h=current[b.dataset.j],p=h.y.pl[h.i];map.setView([P.la[p],P.lo[p]],Math.max(map.getZoom(),P.lev[p]<2?16.5:15));setSel({ps:new Set([p]),name:pname(p)});if(innerWidth<=860)$('map').scrollIntoView({block:'center'})}
   else if(b.dataset.c){$('county').value=b.dataset.c;toCounty();apply()}};
 $('un').onclick=e=>{if(e.target.id==='ub'){tab='S';setSel({un:1,name:'Sales not placed on the map'})}};
 $('clr').onclick=()=>setSel(null);$('tS').onclick=()=>{tab='S';list()};$('tC').onclick=()=>{tab='C';list()};$('sort').onchange=()=>{shown=40;panel();save()};
@@ -157,8 +189,8 @@ let sg=[];function suggest(){const v=flat($('q').value.trim());if(v.length<2||!g
   sg=geo.labels.filter(l=>l.f.startsWith(v)).slice(0,5);if(sg.length<5)sg=sg.concat(geo.labels.filter(l=>!l.f.startsWith(v)&&l.f.includes(' '+v)).slice(0,5-sg.length));
   $('sug').innerHTML=sg.map((l,i)=>`<button type="button" data-i="${i}">Go to <b>${esc(l.n)}</b>, ${esc(countyAt(l))}</button>`).join('')+'<button type="button" data-i="a">Show every address matching this</button>';$('sug').hidden=false}
 $('sug').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('sug').hidden=true;clearTimeout(t2);if(b.dataset.i==='a'){apply().then(fitHits);return}
-  const l=sg[b.dataset.i];$('q').value='';sel=null;map.setView([l.la,l.lo],[12,13,14,14.5,15.5][l.c]);apply()};
-function fitHits(){const b=L.latLngBounds([]);byPlace.forEach((l,p)=>{if(l.length)b.extend([P.la[p],P.lo[p]])});if(b.isValid())map.fitBounds(b.pad(.1),{maxZoom:15})}
+  const l=sg[b.dataset.i];$('q').value='';sel=null;map.setView([l.la,l.lo],[12,14,14.5,15,16][l.c]);apply()};
+function fitHits(){const b=L.latLngBounds([]);byPlace.forEach((l,p)=>{if(l.length)b.extend([P.la[p],P.lo[p]])});if(b.isValid())map.fitBounds(b.pad(.1),{maxZoom:16})}
 $('q').onkeydown=e=>{if(e.key==='Enter'){$('sug').hidden=true;clearTimeout(t2);apply().then(fitHits)}if(e.key==='Escape')$('sug').hidden=true};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.find'))$('sug').hidden=true});
 // ---------- state, theme, start
@@ -168,7 +200,7 @@ const re=()=>{getCols();draw()};new MutationObserver(re).observe(document.docume
 async function start(d){
   try{
     const[m,pl]=await Promise.all([get('data/map.json','Loading the map'),get('data/places.csv','Loading places')]);const j=JSON.parse(m);
-    geo={ni:j.ni.map(toU),roads:j.roads.map(r=>[r[0],toU(r[1])]),countyNames:j.countyNames,cr:j.counties.map(c=>({name:c.name,r:c.rings.map(toU)})),box:{}};
+    geo={ni:j.ni.map(toU),roads:j.roads.map(r=>[r[0],toU(r[1])]),lakes:j.lakes.map(toU),cells:new Set(j.cells),countyNames:j.countyNames,cr:j.counties.map(c=>({name:c.name,r:c.rings.map(toU)})),box:{}};
     geo.land=geo.cr.flatMap(c=>c.r);for(const c of j.counties)geo.box[c.name]=L.latLngBounds(c.rings.flat().map(p=>[p[1],p[0]]));
     geo.labels=j.labels.map(([n,la,lo,c])=>({n,la,lo,c,x:ux(lo),y:uy(la),f:flat(n)}));
     const r=pl.trim().split('\n').slice(1).map(l=>l.split(','));P={n:r.length,la:r.map(a=>+a[0]),lo:r.map(a=>+a[1]),lev:r.map(a=>+a[2]),name:r.map(a=>a.slice(3).join(','))};P.x=P.lo.map(ux);P.y=P.la.map(uy);
