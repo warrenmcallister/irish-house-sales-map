@@ -2,10 +2,11 @@
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const eur=n=>'€'+Math.round(n).toLocaleString('en-IE'),shortP=n=>n>=1e6?'€'+(n/1e6).toFixed(n<1e7?2:1).replace(/\.?0+$/,'')+'m':'€'+Math.round(n/1e3)+'k';
 const OSM=true,HZ=14,SZ=12; // OSM: live OpenStreetMap tiles (self-hosted copy only). HZ: hexagons below this zoom. SZ: own street files from this zoom
+const HASINDEX={{HASINDEX}}; // is data/price-index.json there?
 const FIRST=2010,LAST={{LAST}},CUT=[150e3,250e3,350e3,450e3,600e3,900e3];
 const band=p=>{let i=0;while(i<6&&p>=CUT[i])i++;return i};
 const LEVEL=['Placed at the address','Placed by estate or street','Placed by village, suburb or townland','Placed at town centre','Placed at centre of Eircode area'];
-const DEF={from:{{FROM}},to:LAST,county:'',type:'',min:'',max:'',full:true,q:'',sort:'d'};
+const DEF={from:{{FROM}},to:LAST,county:'',type:'',min:'',max:'',full:true,real:false,again:false,q:'',sort:'d'};
 let geo,P,sel=null,tab='S',shown=40,hits=[],byPlace=[],marks=[],cols={},matched=[],current=[];
 const years={}; // year -> {pl,co,day,pr,fl,e,a}
 
@@ -13,10 +14,10 @@ const years={}; // year -> {pl,co,day,pr,fl,e,a}
 for(const id of['from','to'])$(id).innerHTML=Array.from({length:LAST-FIRST+1},(_,i)=>`<option>${LAST-i}</option>`).join('');
 const steps=[100,150,200,250,300,350,400,450,500,600,700,800,1000,1500,2000,3000];
 $('min').innerHTML='<option value="">Any</option>'+steps.map(s=>`<option value="${s*1e3}">${shortP(s*1e3)}</option>`).join('');$('max').innerHTML=$('min').innerHTML;
-const IDS=['from','to','county','type','min','max','full','q','sort'];
-const read=()=>Object.fromEntries(IDS.map(i=>[i,i==='full'?$(i).checked:$(i).value]));
-const write=s=>IDS.forEach(i=>{if(s[i]!==undefined)i==='full'?$(i).checked=s[i]:$(i).value=s[i]});
-write(DEF);$('fd').open=innerWidth>860;
+const IDS=['from','to','county','type','min','max','full','real','again','q','sort'],CHK=new Set(['full','real','again']);
+const read=()=>Object.fromEntries(IDS.map(i=>[i,CHK.has(i)?$(i).checked:$(i).value]));
+const write=s=>IDS.forEach(i=>{if(s[i]!==undefined)CHK.has(i)?$(i).checked=s[i]:$(i).value=s[i]});
+$('realL').hidden=$('realP').hidden=!HASINDEX;write(DEF);$('fd').open=innerWidth>860;
 $('key').innerHTML='<b>Median price</b>'+['Under €150k','€150k to €250k','€250k to €350k','€350k to €450k','€450k to €600k','€600k to €900k','€900k and over'].map((t,i)=>`<div><i style="background:var(--c${i})"></i><span>${t}</span><em>${['€0','150k','250k','350k','450k','600k','900k+'][i]}</em></div>`).join('')+'<p id="kn"></p>';
 
 // ---------- map
@@ -116,19 +117,34 @@ map.on('click',e=>{const m=at(e);setSel(m?{ps:new Set(m.ps),name:nameOf(m)}:null
 
 // ---------- data
 async function get(url,label){const r=await fetch(url);if(!r.ok)throw Error(url);const rd=r.body.getReader(),d=new TextDecoder();let s='',n=0;for(;;){const{done,value}=await rd.read();if(done)break;n+=value.length;s+=d.decode(value,{stream:true});$('load').textContent=`${label}, ${(n/1e6).toFixed(1)} MB`}return s+d.decode()}
-function parseYear(yr,s){const L=s.split('\n'),n=L.length-1-(L[L.length-1]===''?1:0),y={yr,n,pl:new Int32Array(n),co:new Uint8Array(n),day:new Uint16Array(n),pr:new Float64Array(n),fl:new Uint8Array(n),e:Array(n),a:Array(n)};
-  for(let i=0;i<n;i++){const l=L[i+1];let p=0;const f=()=>{const j=l.indexOf(',',p),v=l.slice(p,j);p=j+1;return v};y.pl[i]=+f();y.co[i]=+f();y.day[i]=+f();y.pr[i]=+f();y.fl[i]=+f();y.e[i]=f();y.a[i]=l.slice(p)}return y}
+function parseYear(yr,s){const L=s.split('\n'),n=L.length-1-(L[L.length-1]===''?1:0),y={yr,n,pl:new Int32Array(n),co:new Uint8Array(n),day:new Uint16Array(n),raw:new Float64Array(n),hm:new Int32Array(n),fl:new Uint8Array(n),e:Array(n),a:Array(n)};
+  for(let i=0;i<n;i++){const l=L[i+1];let p=0;const f=()=>{const j=l.indexOf(',',p),v=l.slice(p,j);p=j+1;return v};y.pl[i]=+f();y.co[i]=+f();y.day[i]=+f();y.raw[i]=+f();y.fl[i]=+f();y.e[i]=f();const h=f();y.hm[i]=h===''?-1:+h;y.a[i]=l.slice(p)}y.pr=y.raw;return y}
+// ---------- today's prices (CSO index) and sale history
+let IX=null,homes=null,real=false;const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const ixName=()=>MON[+IX.to.slice(4)-1]+' '+IX.to.slice(0,4);
+// index for a county at a month (0 = January 2010); months after the last published one use the last
+const ixAt=(co,m)=>{const s=IX.series[IX.county[co]];return s[Math.min(m,s.length-1)]};
+function adjusted(y){if(!y.adj)y.adj=y.raw.map((p,i)=>{const s=IX.series[IX.county[y.co[i]]];return p*s[s.length-1]/ixAt(y.co[i],(y.yr-FIRST)*12+new Date(y.yr,0,y.day[i]).getMonth())});return y.adj}
+function history(y,i){
+  if(!homes||y.hm[i]<0)return'';const d=new Date(y.yr,0,y.day[i]),key=y.yr*1e4+(d.getMonth()+1)*100+d.getDate(),S=homes[y.hm[i]].split(' ').map(s=>{const[t,p,f]=s.split(':').map(Number);return{t,p,f,when:MON[Math.floor(t/100)%100-1]+' '+Math.floor(t/1e4),m:(Math.floor(t/1e4)-FIRST)*12+Math.floor(t/100)%100-1}});
+  let me=-1;S.forEach((s,k)=>{if(s.t<=key)me=k});if(me<0)me=0; // a double filing can be dated a little later than the sale it repeats
+  const one=s=>`${eur(s.p)} in ${s.when}${s.f&2?' (not full market price)':s.f&4?' (new, before VAT)':''}`,out=[];
+  if(me>0){const a=S[me-1],b=S[me],r=b.p/a.p;let t='Previous sale: '+one(a)+'.';
+    if(!((a.f|b.f)&2)&&(a.f&4)===(b.f&4)&&r>.25&&r<6){const pc=n=>{const v=Math.round((n-1)*100);return v>0?`up ${v}%`:v<0?`down ${-v}%`:'no change'};const P=pc(r);t+=' '+P[0].toUpperCase()+P.slice(1)+'.';if(IX){const q=ixAt(y.co[i],b.m)/ixAt(y.co[i],a.m);t+=` Prices in the region: ${pc(q)}.`}}
+    out.push(t);if(me>1)out.push('Before that: '+S.slice(0,me-1).reverse().map(one).join('; ')+'.')}
+  if(me<S.length-1)out.push('Sold again: '+S.slice(me+1).map(one).join('; ')+'.');
+  return out.length?`<p class="h">${out.map(esc).join('<br>')}</p>`:''}
 const flat=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 let run=0;
 async function apply(){
   const me=++run,s=read();let a=+s.from,b=+s.to;if(a>b)[a,b]=[b,a];
   try{for(let y=a;y<=b;y++)if(!years[y]){$('load').hidden=false;const t=await get(`data/sales-${y}.csv`,`Loading ${y} sales`);years[y]=parseYear(y,t);if(me!==run)return}}
   catch(e){$('load').hidden=false;$('load').textContent='Could not load the sales. Reload the page to try again.';return}
-  $('load').hidden=true;
+  $('load').hidden=true;real=!!(s.real&&IX);for(let yr=a;yr<=b;yr++)years[yr].pr=real?adjusted(years[yr]):years[yr].raw;
   const ci=s.county===''?-1:+s.county,lo=+s.min||0,hi=+s.max||1e15,words=flat(s.q).split(/[\s,]+/).filter(Boolean),eir=flat(s.q).replace(/\s/g,'');
   matched=[];byPlace=Array.from({length:P.n},()=>[]);
   for(let yr=a;yr<=b;yr++){const y=years[yr];if(words.length&&!y.s)y.s=y.a.map(flat);
-    for(let i=0;i<y.n;i++){const f=y.fl[i];if(ci>=0&&y.co[i]!==ci||s.full&&f&2||s.type==='n'&&!(f&1)||s.type==='s'&&f&1)continue;const p=y.pr[i];if(p<lo||p>hi)continue;
+    for(let i=0;i<y.n;i++){const f=y.fl[i];if(ci>=0&&y.co[i]!==ci||s.full&&f&2||s.again&&y.hm[i]<0||s.type==='n'&&!(f&1)||s.type==='s'&&f&1)continue;const p=y.pr[i];if(p<lo||p>hi)continue;
       if(words.length&&!(eir.length>2&&y.e[i]&&y.e[i].toLowerCase().startsWith(eir))&&!words.every(w=>y.s[i].includes(w)))continue;
       const h={y,i};matched.push(h);if(y.pl[i]>=0)byPlace[y.pl[i]].push(h)}}
   if(sel&&sel.ps&&![...sel.ps].some(p=>byPlace[p].length))sel=null;
@@ -143,7 +159,7 @@ function panel(){
   else{const B=map.getBounds(),x0=ux(B.getWest()),x1=ux(B.getEast()),y0=uy(B.getNorth()),y1=uy(B.getSouth());current=[];byPlace.forEach((l,p)=>{if(l.length&&P.x[p]>=x0&&P.x[p]<=x1&&P.y[p]>=y0&&P.y[p]<=y1)for(const h of l)current.push(h)})}
   $('where').textContent=sel?sel.name:'Sales in view';$('clr').hidden=!sel;
   const pr=Float64Array.from(current,h=>h.y.pr[h.i]),med=median(pr);
-  $('stat').innerHTML=current.length?`<div><b>${eur(med)}</b><br><span>median price</span></div><div><b>${current.length.toLocaleString('en-IE')}</b><br><span>sale${current.length>1?'s':''}</span></div>`:'<span>No sales match here. Move the map or loosen the filters.</span>';
+  $('stat').innerHTML=current.length?`<div><b>${eur(med)}</b><br><span>median ${real?`in ${ixName()} prices`:'price'}</span></div><div><b>${current.length.toLocaleString('en-IE')}</b><br><span>sale${current.length>1?'s':''}</span></div>`:'<span>No sales match here. Move the map or loosen the filters.</span>';
   const un=matched.length-byPlace.reduce((n,l)=>n+l.length,0);$('un').innerHTML=un&&!sel?`${un.toLocaleString('en-IE')} matching sales could not be placed on the map. <button type="button" id="ub">List them</button>`:'';
   const s=$('sort').value;current.sort(s==='d'?(a,b)=>b.y.yr-a.y.yr||b.y.day[b.i]-a.y.day[a.i]:s==='h'?(a,b)=>b.y.pr[b.i]-a.y.pr[a.i]:(a,b)=>a.y.pr[a.i]-b.y.pr[b.i]);
   trend();list();
@@ -154,7 +170,7 @@ function trend(){
   for(const h of current){const k=yearly?h.y.yr:h.y.yr*12+dateOf(h).getMonth();(by.get(k)||by.set(k,[]).get(k)).push(h.y.pr[h.i])}
   const nm=k=>yearly?String(k):new Date(Math.floor(k/12),k%12,1).toLocaleDateString('en-IE',{month:'short',year:'numeric'});
   pts=[...by].sort((a,b)=>a[0]-b[0]).filter(e=>e[1].length>=3).map(([k,v])=>({k,t:nm(k),n:v.length,m:median(Float64Array.from(v))}));
-  const sv=$('tr');if(pts.length<2){sv.style.display='none';$('trc').textContent='';return}sv.style.display='';$('trc').textContent=`Median price by ${yearly?'year':'month'}`;
+  const sv=$('tr');if(pts.length<2){sv.style.display='none';$('trc').textContent='';return}sv.style.display='';$('trc').textContent=`Median price by ${yearly?'year':'month'}${real?`, in ${ixName()} prices`:''}`;
   const W=sv.clientWidth,H=130,lo=Math.min(...pts.map(p=>p.m)),hi=Math.max(...pts.map(p=>p.m)),sp=hi-lo||1,k0=pts[0].k,k1=pts.at(-1).k;
   for(const p of pts){p.x=10+(W-20)*(p.k-k0)/(k1-k0);p.y=100-70*(p.m-lo)/sp}
   const L=pts.at(-1),F=pts[0],lab=(p,a)=>`<text x="${a==='start'?0:W}" y="${p.y-11}" text-anchor="${a}" style="fill:var(--ink);font-weight:600;stroke:var(--bg);stroke-width:4px;paint-order:stroke">${shortP(p.m)}</text>`;
@@ -169,8 +185,8 @@ function list(){
     const r=g.map((v,i)=>({i,n:v.length,m:median(Float64Array.from(v))})).filter(c=>c.n).sort((a,b)=>b.m-a.m),mx=Math.max(...r.map(c=>c.m));
     $('list').innerHTML='<p style="font-size:14px;color:var(--soft);margin:4px 0 8px">Median price and number of sales, for your filters</p>'+r.map(c=>`<button type="button" class="c" data-c="${c.i}"><span>${esc(geo.countyNames[c.i])}</span><span><i style="width:${c.m/mx*100}%"></i></span><span><b>${shortP(c.m)}</b> (${c.n.toLocaleString('en-IE')})</span></button>`).join('');return}
   $('list').innerHTML=current.slice(0,shown).map((h,j)=>{const{y,i}=h,f=y.fl[i],p=y.pl[i],q=y.a[i]+', '+geo.countyNames[y.co[i]]+(y.e[i]?' '+y.e[i]:'');
-    const notes=[f&1?'New home'+(f&4?', price excludes VAT':''):'',f&2?'Not full market price':'',p>=0?LEVEL[P.lev[p]]:'Not placed on the map'].filter(Boolean).join('. ');
-    return`<div class="s"><b>${eur(y.pr[i])}</b><time>${dateOf(h).toLocaleDateString('en-IE',{day:'numeric',month:'short',year:'numeric'})}</time><p>${esc(y.a[i])}${y.e[i]?', '+esc(y.e[i].slice(0,3)+' '+y.e[i].slice(3)):''}</p><small>${notes}</small><div>${p>=0?`<button type="button" data-j="${j}">Show on map</button>`:''}<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Look up address</a></div></div>`}).join('')+(current.length>shown?'<button type="button" class="more" id="mo">Show more</button>':'');
+    const notes=[real?`Estimate. Sold for ${eur(y.raw[i])}`:'',f&1?'New home'+(f&4?', price excludes VAT':''):'',f&2?'Not full market price':'',p>=0?LEVEL[P.lev[p]]:'Not placed on the map'].filter(Boolean).join('. ');
+    return`<div class="s"><b>${eur(y.pr[i])}</b><time>${dateOf(h).toLocaleDateString('en-IE',{day:'numeric',month:'short',year:'numeric'})}</time><p>${esc(y.a[i])}${y.e[i]?', '+esc(y.e[i].slice(0,3)+' '+y.e[i].slice(3)):''}</p><small>${notes}</small>${history(y,i)}<div>${p>=0?`<button type="button" data-j="${j}">Show on map</button>`:''}<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Look up address</a></div></div>`}).join('')+(current.length>shown?'<button type="button" class="more" id="mo">Show more</button>':'');
 }
 $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='mo'){shown+=60;list()}
   else if(b.dataset.j){const h=current[b.dataset.j],p=h.y.pl[h.i];map.setView([P.la[p],P.lo[p]],Math.max(map.getZoom(),P.lev[p]<2?16.5:15));setSel({ps:new Set([p]),name:pname(p)});if(innerWidth<=860)$('map').scrollIntoView({block:'center'})}
@@ -178,7 +194,7 @@ $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id===
 $('un').onclick=e=>{if(e.target.id==='ub'){tab='S';setSel({un:1,name:'Sales not placed on the map'})}};
 $('clr').onclick=()=>setSel(null);$('tS').onclick=()=>{tab='S';list()};$('tC').onclick=()=>{tab='C';list()};$('sort').onchange=()=>{shown=40;panel();save()};
 function toCounty(){sel=null;const v=$('county').value;v===''?fitHome():map.fitBounds(geo.box[geo.countyNames[v]])}
-for(const i of['from','to','type','min','max','full'])$(i).onchange=()=>{shown=40;apply()};
+for(const i of['from','to','type','min','max','full','real','again'])$(i).onchange=()=>{shown=40;apply()};
 $('county').onchange=()=>{toCounty();apply()};
 $('reset').onclick=()=>{write(DEF);sel=null;fitHome();apply()};
 // ---------- search
@@ -206,9 +222,10 @@ async function start(d){
     const r=pl.trim().split('\n').slice(1).map(l=>l.split(','));P={n:r.length,la:r.map(a=>+a[0]),lo:r.map(a=>+a[1]),lev:r.map(a=>+a[2]),name:r.map(a=>a.slice(3).join(','))};P.x=P.lo.map(ux);P.y=P.la.map(uy);
     $('county').insertAdjacentHTML('beforeend',j.countyNames.map((c,i)=>`<option value="${i}">${esc(c)}</option>`).join(''));
   }catch(e){$('load').textContent='Could not load the map. Reload the page to try again.';return}
+  if(HASINDEX)try{IX=await(await fetch('data/price-index.json')).json()}catch(e){$('realL').hidden=true}
   let s=d&&d.f?d:null;if(!s)try{s=JSON.parse(localStorage.getItem('ppr-map'))}catch(e){}
   if(s&&s.f){write(s.f);if(s.c)map.setView(s.c,s.z,{animate:false})}
-  getCols();await apply();ready=true;document.fonts?.ready.then(draw);
+  getCols();await apply();ready=true;fetch('data/homes.csv').then(r=>r.ok?r.text():Promise.reject()).then(t=>{homes=t.trimEnd().split('\n').slice(1);list()}).catch(()=>{});document.fonts?.ready.then(draw);
 }
 const hot=window.claude?.hot;hot?.snapshot?.(state);hot?.ready?hot.ready(start):start(hot?.data);
 }

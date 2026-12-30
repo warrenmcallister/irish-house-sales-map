@@ -195,6 +195,57 @@ def tc(a):
     w=re.sub(r'\b(\d+)([a-z])\b',lambda m:m[1]+m[2].upper(),w)
     return re.sub(r'(?<=[a-z] )(And|Of|The|At|On|Na|In)(?= )',lambda m:m[0].lower(),w)
 
+# ---------- sale history: which sales are of the same home
+def homes(d):
+    """Give each home sold more than once an id (column 'home', -1 if none) and return its sales."""
+    dt=pd.to_datetime(d.date,format='%d/%m/%Y')
+    def aid(a,c):
+        n=norm(re.sub(r'(?i)\bco(unty|\.)?\s+'+c+r'\b',' ',a))
+        n=re.sub(r'( (DUBLIN|IRELAND|'+c.upper()+r')( \d{1,2}W?)?)+$','',n)
+        return c+'|'+n if a.count(',') and re.search(r'\d',n) and len(n.split())>3 else None
+    ids=[aid(a,c) for a,c in zip(d.addr,d.cc)];eir=d.ec.where(d.key.notna(),None)
+    # an address seen with two different Eircodes is not one home, so there only the Eircode counts
+    seen=collections.defaultdict(set)
+    for i,e in zip(ids,eir):
+        if i and isinstance(e,str): seen[i].add(e)
+    grp=[]
+    for i,e in zip(ids,eir):
+        codes=seen.get(i,()) if i else ()
+        grp.append(e if isinstance(e,str) else next(iter(codes)) if len(codes)==1 else i if not codes else None)
+    g=pd.DataFrame({'g':grp,'t':dt,'p':d.p,'f':d.f}).dropna(subset=['g']);g=g[g.groupby('g').g.transform('size')>1].sort_values(['g','t'],kind='stable')
+    out=[];home=pd.Series(-1,index=d.index)
+    for _,q in g.groupby('g',sort=False):
+        rows=[];same=False
+        for t,p,f in zip(q.t,q.p,q.f):
+            if rows and (t-rows[-1][0]).days<=90:
+                if p==rows[-1][1]: continue                 # the same sale filed twice
+                same=True;break                             # several units, or a correction: too unclear to use
+            rows.append((t,p,f))
+        if same or not 2<=len(rows)<=8: continue
+        home[q.index]=len(out);out.append(' '.join(f'{t:%Y%m%d}:{p}:{f}' for t,p,f in rows))
+    d['home']=home;return out
+# ---------- CSO Residential Property Price Index (table HPM09), for "today's prices"
+CSO='https://ws.cso.ie/public/api.restful/PxStat.Data.Cube_API.ReadDataset/HPM09/JSON-stat/2.0/en'
+REGION={'Dublin - all residential properties':['Dublin'],'Border - houses':['Cavan','Donegal','Leitrim','Monaghan','Sligo'],'Midland - houses':['Laois','Longford','Offaly','Westmeath'],
+ 'West - houses':['Galway','Mayo','Roscommon'],'Mid-East - houses':['Kildare','Louth','Meath','Wicklow'],'Mid-West - houses':['Clare','Limerick','Tipperary'],
+ 'South-East - houses':['Carlow','Kilkenny','Waterford','Wexford'],'South-West - houses':['Cork','Kerry']}
+def parse_index(j):
+    st,tm,ty=j['id'];n=j['size'];D=j['dimension']
+    pos=lambda k:{c:i for i,c in enumerate(D[k]['category']['index'])} if isinstance(D[k]['category']['index'],list) else D[k]['category']['index']
+    s=pos(st)[next(c for c,l in D[st]['category']['label'].items() if l=='Residential Property Price Index')]
+    T=pos(tm);months=sorted(c for c in T if c>='201001');lab={l:c for c,l in D[ty]['category']['label'].items()};Y=pos(ty)
+    ser={r:[j['value'][(s*n[1]+T[m])*n[2]+Y[lab[r]]] for m in months] for r in REGION}
+    want=[f'{y}{m:02d}' for y in range(2010,2100) for m in range(1,13)][:len(months)]
+    if months!=want or any(v is None or not 10<v<2000 for l in ser.values() for v in l): raise ValueError('unexpected months or values')
+    return {'to':months[-1],'series':ser}
+def price_index():
+    try:
+        rq=urllib.request.Request(CSO,headers={'User-Agent':'irish-house-sales-map refresh (weekly)'})
+        return parse_index(json.load(urllib.request.urlopen(rq,timeout=60)))
+    except Exception as e:
+        print('CSO price index not refreshed:',repr(e))
+        last=ROOT/'last-refresh.json'                      # use the copy saved by the last refresh, or do without
+        return json.loads(last.read_text()).get('price_index') if last.exists() else None
 def write(d):
     dt=pd.to_datetime(d.date,format='%d/%m/%Y');mx=dt.max();today=datetime.date.today()
     lost=(d.lev==9).mean()
@@ -204,7 +255,10 @@ def write(d):
     shutil.rmtree(OUT,ignore_errors=True);shutil.copytree(ROOT/'site',OUT);D=OUT/'data'
     d['p']=d.price.str.replace('[^0-9.]','',regex=True).astype(float).round().astype(int);d['y']=dt.dt.year;d['doy']=dt.dt.dayofyear
     d['f']=d.desc.str.contains('New|Nua').astype(int)+d.nfmp.eq('Yes')*2+d.vat.eq('Yes')*4
-    ci={c:i for i,c in enumerate(json.load(open(D/'map.json',encoding='utf-8'))['countyNames'])}
+    H=homes(d);(D/'homes.csv').write_text('sales\n'+'\n'.join(H)+'\n');X=price_index();names=json.load(open(D/'map.json',encoding='utf-8'))['countyNames']
+    if X:
+        R=list(REGION);(D/'price-index.json').write_text(json.dumps({'to':X['to'],'series':[X['series'][r] for r in R],'county':[next(i for i,r in enumerate(R) if c in REGION[r]) for c in names]},separators=(',',':')))
+    ci={c:i for i,c in enumerate(names)}
     m=d.lev<9;key=d.la.round(5).astype(str)+'|'+d.lo.round(5).astype(str)+'|'+d.lev.astype(str)
     L=d[m].assign(k=key[m]).groupby('k').agg(la=('la','first'),lo=('lo','first'),lev=('lev','first'),nm=('nm','first'),n=('p','size')).sort_values('n',ascending=False,kind='stable').reset_index()
     ix={k:i for i,k in enumerate(L.k)};d['loc']=[ix[k] if q else -1 for k,q in zip(key,m)]
@@ -214,16 +268,16 @@ def write(d):
     d['a']=d.addr.map(tc).str.replace('"','').str.replace('\n',' ');d['e']=d.ec.where(d.key.notna(),'').fillna('')
     for y,g in d.sort_values(['y','doy'],kind='stable').groupby('y'):
         with open(D/f'sales-{y}.csv','w',encoding='utf-8') as f:
-            f.write('place,county,day,price,flags,eircode,address\n')
-            f.writelines(f'{l},{ci[c]},{q},{p},{fl},{e},{a}\n' for l,c,q,p,fl,e,a in zip(g['loc'],g.cc,g.doy,g.p,g.f,g.e,g.a))
+            f.write('place,county,day,price,flags,eircode,home,address\n')
+            f.writelines(f'{l},{ci[c]},{q},{p},{fl},{e},{h if h>=0 else ""},{a}\n' for l,c,q,p,fl,e,h,a in zip(g['loc'],g.cc,g.doy,g.p,g.f,g.e,g.home,g.a))
     t=lambda x:f'{x.day} {x:%B %Y}';pc=(d.lev.value_counts(normalize=True)*100).round().astype(int)
-    V={'MONTH':f'{mx:%B %Y}','TOTAL':f'{len(d):,}','DATE':t(mx),'GOT':t(today),'LAST':mx.year,'FROM':mx.year if mx.month>3 else mx.year-1,'TESTN':923,**{f'L{i}':pc.get(i,0) for i in(0,1,2,3,4,9)}}
+    V={'MONTH':f'{mx:%B %Y}','TOTAL':f'{len(d):,}','DATE':t(mx),'GOT':t(today),'LAST':mx.year,'FROM':mx.year if mx.month>3 else mx.year-1,'TESTN':923,'HOMES':f'{len(H):,}','INDEXTO':f"{datetime.date(int(X['to'][:4]),int(X['to'][4:]),1):%B %Y}" if X else 'not available','HASINDEX':'true' if X else 'false',**{f'L{i}':pc.get(i,0) for i in(0,1,2,3,4,9)}}
     for n in('index.html','app.js'):
         s=(OUT/n).read_text(encoding='utf-8')
         for k,v in V.items(): s=s.replace('{{'+k+'}}',str(v))
         if '{{' in s: raise SystemExit('Unfilled placeholder in '+n)
         (OUT/n).write_text(s,encoding='utf-8')
-    (ROOT/'last-refresh.json').write_text(json.dumps({'refreshed':str(today),'sales':len(d),'latest_sale':str(mx.date()),'not_placed':int((d.lev==9).sum())},indent=1)+'\n')
-    print(f'{len(d):,} sales to {t(mx)}; {lost:.1%} not placed. Site written to {OUT}')
+    (ROOT/'last-refresh.json').write_text(json.dumps({'refreshed':str(today),'sales':len(d),'latest_sale':str(mx.date()),'not_placed':int((d.lev==9).sum()),'price_index':X})+'\n')
+    print(f'{len(d):,} sales to {t(mx)}; {lost:.1%} not placed; {len(H):,} homes sold more than once; price index to {V["INDEXTO"]}. Site written to {OUT}')
 if __name__=='__main__':
     d=load(fetch());place(d);write(d)
