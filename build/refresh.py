@@ -169,7 +169,9 @@ def fetch():
             if n==3: raise SystemExit('Could not download the register. The live site is unchanged.')
             time.sleep(30*(n+1))
 def load(b):
-    z=zipfile.ZipFile(io.BytesIO(b));d=pd.read_csv(z.open([n for n in z.namelist() if n.lower().endswith('.csv')][0]),encoding='cp1252',dtype=str)
+    z=zipfile.ZipFile(io.BytesIO(b));info=next(i for i in z.infolist() if i.filename.lower().endswith('.csv'))
+    global UPDATED;UPDATED=datetime.datetime(*info.date_time)      # when the register made the file, Irish time; same as "last updated" on its site
+    d=pd.read_csv(z.open(info),encoding='cp1252',dtype=str)
     if len(d.columns)!=9 or not d.columns[0].startswith('Date of Sale') or d.columns[3]!='Eircode': raise SystemExit(f'The register file has changed layout: {list(d.columns)}')
     d.columns=['date','addr','county','eir','price','nfmp','vat','desc','size']
     d['addr']=d.addr.fillna('').map(html.unescape);d['ec']=d.eir.str.upper().str.replace(' ','')
@@ -215,14 +217,16 @@ def homes(d):
     g=pd.DataFrame({'g':grp,'t':dt,'p':d.p,'f':d.f}).dropna(subset=['g']);g=g[g.groupby('g').g.transform('size')>1].sort_values(['g','t'],kind='stable')
     out=[];home=pd.Series(-1,index=d.index)
     for _,q in g.groupby('g',sort=False):
-        rows=[];same=False
-        for t,p,f in zip(q.t,q.p,q.f):
+        rows=[];ix=[];same=False
+        for k,t,p,f in zip(q.index,q.t,q.p,q.f):
             if rows and (t-rows[-1][0]).days<=90:
-                if p==rows[-1][1]: continue                 # the same sale filed twice
+                if p==rows[-1][1]: ix.append(k);continue    # the same sale filed twice
+                if p<.2*rows[-1][1]: continue               # a side payment, such as contents or a parking space
+                if rows[-1][1]<.2*p: rows[-1]=(t,p,f);ix[-1]=k;continue
                 same=True;break                             # several units, or a correction: too unclear to use
-            rows.append((t,p,f))
+            rows.append((t,p,f));ix.append(k)
         if same or not 2<=len(rows)<=8: continue
-        home[q.index]=len(out);out.append(' '.join(f'{t:%Y%m%d}:{p}:{f}' for t,p,f in rows))
+        home[ix]=len(out);out.append(' '.join(f'{t:%Y%m%d}:{p}:{f}' for t,p,f in rows))
     d['home']=home;return out
 # ---------- CSO Residential Property Price Index (table HPM09), for "today's prices"
 CSO='https://ws.cso.ie/public/api.restful/PxStat.Data.Cube_API.ReadDataset/HPM09/JSON-stat/2.0/en'
@@ -271,13 +275,13 @@ def write(d):
             f.write('place,county,day,price,flags,eircode,home,address\n')
             f.writelines(f'{l},{ci[c]},{q},{p},{fl},{e},{h if h>=0 else ""},{a}\n' for l,c,q,p,fl,e,h,a in zip(g['loc'],g.cc,g.doy,g.p,g.f,g.e,g.home,g.a))
     t=lambda x:f'{x.day} {x:%B %Y}';pc=(d.lev.value_counts(normalize=True)*100).round().astype(int)
-    V={'MONTH':f'{mx:%B %Y}','TOTAL':f'{len(d):,}','DATE':t(mx),'GOT':t(today),'LAST':mx.year,'FROM':mx.year if mx.month>3 else mx.year-1,'TESTN':923,'HOMES':f'{len(H):,}','INDEXTO':f"{datetime.date(int(X['to'][:4]),int(X['to'][4:]),1):%B %Y}" if X else 'not available','HASINDEX':'true' if X else 'false',**{f'L{i}':pc.get(i,0) for i in(0,1,2,3,4,9)}}
+    V={'MONTH':f'{mx:%B %Y}','TOTAL':f'{len(d):,}','DATE':t(mx),'GOT':t(today),'REG':f'{t(UPDATED)}, {UPDATED:%H:%M}','LAST':mx.year,'FROM':mx.year if mx.month>3 else mx.year-1,'TESTN':923,'HOMES':f'{len(H):,}','INDEXTO':f"{datetime.date(int(X['to'][:4]),int(X['to'][4:]),1):%B %Y}" if X else 'not available','HASINDEX':'true' if X else 'false',**{f'L{i}':pc.get(i,0) for i in(0,1,2,3,4,9)}}
     for n in('index.html','app.js'):
         s=(OUT/n).read_text(encoding='utf-8')
         for k,v in V.items(): s=s.replace('{{'+k+'}}',str(v))
         if '{{' in s: raise SystemExit('Unfilled placeholder in '+n)
         (OUT/n).write_text(s,encoding='utf-8')
-    (ROOT/'last-refresh.json').write_text(json.dumps({'refreshed':str(today),'sales':len(d),'latest_sale':str(mx.date()),'not_placed':int((d.lev==9).sum()),'price_index':X})+'\n')
+    (ROOT/'last-refresh.json').write_text(json.dumps({'refreshed':str(today),'register_updated':str(UPDATED),'sales':len(d),'latest_sale':str(mx.date()),'not_placed':int((d.lev==9).sum()),'price_index':X})+'\n')
     print(f'{len(d):,} sales to {t(mx)}; {lost:.1%} not placed; {len(H):,} homes sold more than once; price index to {V["INDEXTO"]}. Site written to {OUT}')
 if __name__=='__main__':
     d=load(fetch());place(d);write(d)
